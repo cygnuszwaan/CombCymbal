@@ -1,6 +1,6 @@
 # Summary: "Synthesize Cymbals and Hi-Hats that sound REAL using PARALLEL COMB FILTERS" (YouTube netcpYINyBQ)
 
-Purpose: give another session the tutorial's model and numbers cheaply. Based on the full transcript. Presenter's DAW is Logic; "symbol" in the transcript means cymbal.
+Static reference: the tutorial's model and numbers, distilled from the full transcript. Edit only to correct an error against the transcript or the video. Project status and the Pd implementation live in `CombCymbal Roadmap.md`, not here. Presenter's DAW is Logic; "symbol" in the transcript means cymbal.
 
 ## Core idea
 A cymbal = (A) a stick transient that excites a **dispersion stage**, which feeds (B) a bank of **short-delay comb resonators**. A is the *response/energy conduction* and is never heard directly. B is the *audible sound*. The whole thing is a strange reverb: noise in, diffusion/smear, then many resonant delay lines. Goal is about 85-90% realism, "sounds dope", not a perfect copy. The model is admittedly imperfect.
@@ -38,6 +38,3 @@ Dispersion fader is down: it is not heard.
 
 ## Possible improvements he suggests (untried)
 Bidirectional delay lines, cross-feeding resonators, a dispersion chain per resonator (Max/Ableton racks). His tests found feeding all combs into each other sounded bad, so each feedback path is independent.
-
-## Appendix: how this was implemented (Plugdata, CombCymbal_v6.pd)
-Audio in (the stick, from another synth) mono-summed, sent to: wash loop (`exc`), combs (`direct`), output (`body`). Loop = delay + 3 allpasses + 3-sine vibrato + self-PM delay (`drive`, `tone`) + limiter, run twice (L/R); `spread` offsets the PM delay per side (0 = mono). 12 feedback combs (T60 `decay`, damping lowpass, per-comb frequency boxes) in 3 banks, each bank with a Hilbert frequency shifter (`shift` x0.31/-0.67/1.0) and highpass; final tone comb (+ 1.7 ms feedforward) and output HP. Dry nulling is unnecessary there (wet-only read taps). Not implemented: serial combs, ride bell, dispersion-stage sample-rate/buffer concerns. Presets: 4 cymbal types x (factory + 8 user slots), stored in the patch.
