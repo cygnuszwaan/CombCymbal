@@ -1,0 +1,80 @@
+(.venv) brendanzwaan@MacBook-Pro-3 CombCymbal % python harness/run.py compare /Users/Shared/Battery\ 4\ Factory\ Library/Samples/Drums/Cymbal/Crash\ Stadium\ V5.wav  --type 3
+reference onset 0.000 s, length 7.0 s, 44100 Hz
+peak_db:
+   ref  -0.0
+   patch -0.4
+rms_first_s_db:
+   ref  -20.2
+   patch -18.0
+t60:
+   ref  {'200-400Hz': 3.76, '400-800Hz': 5.33, '800-1600Hz': None, '1600-3200Hz': None, '3200-6400Hz': 4.18, '6400-12800Hz': 2.47}
+   patch {'200-400Hz': 5.33, '400-800Hz': None, '800-1600Hz': None, '1600-3200Hz': None, '3200-6400Hz': 6.86, '6400-12800Hz': 3.87}
+centroid_hz:
+   ref  {'0.1': 7622, '0.25': 7335, '0.5': 6863, '1.0': 5844, '2.0': 6368}
+   patch {'0.1': 8193, '0.25': 8431, '0.5': 8355, '1.0': 7681, '2.0': 5423}
+stereo_corr:
+   ref  0.146
+   patch 0.115
+side_mid_db:
+   ref  -1.2
+   patch -1.0
+(.venv) brendanzwaan@MacBook-Pro-3 CombCymbal % python harness/run.py compare /Users/Shared/Battery\ 4\ Factory\ Library/Samples/Drums/Cymbal/Ride\ Stadium\ V4.wav  --type 2
+reference onset 0.000 s, length 7.0 s, 44100 Hz
+peak_db:
+   ref  -0.0
+   patch -8.9
+rms_first_s_db:
+   ref  -30.9
+   patch -24.5
+t60:
+   ref  {'200-400Hz': None, '400-800Hz': None, '800-1600Hz': None, '1600-3200Hz': None, '3200-6400Hz': 6.9, '6400-12800Hz': 3.07}
+   patch {'200-400Hz': None, '400-800Hz': None, '800-1600Hz': None, '1600-3200Hz': None, '3200-6400Hz': None, '6400-12800Hz': 4.91}
+centroid_hz:
+   ref  {'0.1': 5979, '0.25': 5275, '0.5': 4796, '1.0': 4975, '2.0': 6702}
+   patch {'0.1': 5500, '0.25': 5025, '0.5': 4366, '1.0': 3429, '2.0': 2672}
+stereo_corr:
+   ref  0.055
+   patch 0.037
+side_mid_db:
+   ref  -0.4
+   patch -0.3
+(.venv) brendanzwaan@MacBook-Pro-3 CombCymbal % python harness/run.py compare /Users/Shared/Battery\ 4\ Factory\ Library/Samples/Drums/HiHat/ClosedHH\ Stadium\ 1\ V13.wav  --type 0
+reference onset 0.000 s, length 1.8 s, 44100 Hz
+peak_db:
+   ref  -2.7
+   patch -11.7
+rms_first_s_db:
+   ref  -35.5
+   patch -37.6
+t60:
+   ref  {'200-400Hz': 1.6, '400-800Hz': 1.39, '800-1600Hz': 1.11, '1600-3200Hz': 1.11, '3200-6400Hz': 0.7, '6400-12800Hz': 0.31}
+   patch {'200-400Hz': 0.1, '400-800Hz': 0.1, '800-1600Hz': 0.1, '1600-3200Hz': 0.1, '3200-6400Hz': 0.14, '6400-12800Hz': 0.1}
+centroid_hz:
+   ref  {'0.1': 9209, '0.25': 8246, '0.5': 13353, '1.0': 17104}
+   patch {'0.1': 11714, '0.25': 11767, '0.5': 11500, '1.0': 0}
+stereo_corr:
+   ref  0.16
+   patch 1.0
+side_mid_db:
+   ref  -1.4
+   patch -160.1
+(.venv) brendanzwaan@MacBook-Pro-3 CombCymbal % python harness/run.py compare /Users/Shared/Battery\ 4\ Factory\ Library/Samples/Drums/HiHat/OpenHH\ Stadium\ V13.wav  --type 1
+reference onset 0.000 s, length 3.0 s, 44100 Hz
+peak_db:
+   ref  -1.1
+   patch -8.6
+rms_first_s_db:
+   ref  -24.8
+   patch -30.6
+t60:
+   ref  {'200-400Hz': 2.05, '400-800Hz': 2.44, '800-1600Hz': 2.68, '1600-3200Hz': 2.82, '3200-6400Hz': 2.37, '6400-12800Hz': 2.09}
+   patch {'200-400Hz': 0.91, '400-800Hz': 0.94, '800-1600Hz': 0.91, '1600-3200Hz': 0.94, '3200-6400Hz': 0.91, '6400-12800Hz': 0.91}
+centroid_hz:
+   ref  {'0.1': 9284, '0.25': 9390, '0.5': 9084, '1.0': 9018, '2.0': 14779}
+   patch {'0.1': 11671, '0.25': 11813, '0.5': 11628, '1.0': 11715, '2.0': 11691}
+stereo_corr:
+   ref  0.1
+   patch 1.0
+side_mid_db:
+   ref  -0.8
+   patch -203.9
