@@ -156,7 +156,7 @@ def render(patch, dur, sr=48000, excitation=None, events=(), probes=(), keep_dir
     if not os.path.exists(f"{tmp}/out.wav"):
         raise RuntimeError("Pd produced no output:\n" + log[-2000:])
     x, _ = read_wav(f"{tmp}/out.wav")
-    pr = [(m.group(1), float(m.group(2))) for m in re.finditer(r"P_(\w+): (-?[\d.e+-]+)", log)]
+    pr = [(m.group(1), float(m.group(2))) for m in re.finditer(r"P_([\w-]+): (-?[\d.e+-]+)", log)]
     res = Render(x[:, 0].copy(), x[:, 1].copy(), sr, log, pr, tmp)
     if not keep_dir:
         shutil.rmtree(tmp, ignore_errors=True); res.dir = ""

@@ -101,20 +101,48 @@ def sample_rates(patch):
 
 
 def preset_roundtrip(patch):
-    """Save a user slot, switch away, switch back: values return. Export writes 36 lines of 34 numbers."""
+    """Save a user slot, switch away, switch back: values return (tilt included). Export writes 36 lines of 35 numbers,
+    with the saved tilt as the last number of the saved slot's line."""
     sr = 48000
-    ev = [_setup(3), P.msg(0.0, "slot 3"), P.msg(0.1, "decay-in 6.5", "f0-in 222", "bank-save bang", "bank-export bang"),
-          P.msg(0.3, "decay-in 1", "f0-in 150"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
-    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0"], keep_dir=True)
+    ev = [_setup(3), P.msg(0.0, "slot 3"),
+          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "bank-save bang", "bank-export bang"),
+          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
+    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt"], keep_dir=True)
     dec = [v for n, v in r.probes if n == "decay"]
     f0 = [v for n, v in r.probes if n == "f0"]
-    back = dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0]
+    tl = [v for n, v in r.probes if n == "tilt"]
+    back = dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
     path = os.path.join(r.dir, "cymbal_presets.txt")
     lines = open(path).read().split("\n") if os.path.exists(path) else []
     lines = [l for l in lines if l.strip()]
-    ok_file = len(lines) == 36 and all(len(l.replace(";", "").split()) == 34 for l in lines)
+    ok_file = (len(lines) == 36 and all(len(l.replace(";", "").split()) == 35 for l in lines)
+               and float(lines[3 * 8 + 3 - 1].replace(";", "").split()[-1]) == 0.75)
     import shutil; shutil.rmtree(r.dir, ignore_errors=True)
-    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}"), (ok_file, f"export: {len(lines)} lines")]
+    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}"),
+            (ok_file, f"export: {len(lines)} lines")]
+
+
+def decay_tilt(patch):
+    """Comb decay per bank: bank 1 rings for `decay`, bank 2 for decay x 2^-tilt, bank 3 for decay x 2^-2tilt (so tilt 0
+    gives three equal banks, the neutral setting). A larger tilt must also shorten the audible tail."""
+    out = []
+    names = ["decay-b1", "decay-b2", "decay-b3"]
+    for dec, tilt in ((2.0, 0.0), (2.0, 1.0), (2.0, -1.0), (0.5, 2.0)):
+        r = P.render(patch, 0.3, 48000, None, [P.msg(0.0, f"decay-in {dec}", f"tilt-in {tilt}")], probes=names)
+        got = [([v for n, v in r.probes if n == k] or [float("nan")])[-1] for k in names]
+        want = [dec, dec * 2 ** -tilt, dec * 2 ** (-2 * tilt)]
+        ok = all(abs(g - w) <= 1e-4 * w for g, w in zip(got, want))
+        out.append((ok, f"decay {dec}, tilt {tilt:+}: bank decays {got} (want {want})"))
+    sr = 48000
+    for ty in (2, 3):
+        lv = []
+        for tilt in (-1, 0, 1):
+            r = P.render(patch, 3.5, sr, P.exciter(P.TYPE_EXCITER[ty], sr), [_setup(ty, f"tilt-in {tilt}"), P.hit(0.05)])
+            seg = r.L[2 * sr:3 * sr]
+            lv.append(10 * np.log10(float((seg ** 2).mean()) + 1e-20))
+        ok = lv[0] - lv[1] > 1.5 and lv[1] - lv[2] > 1.5
+        out.append((ok, f"type {ty}: tail level 2 to 3 s at tilt -1/0/+1 = {lv[0]:.1f}/{lv[1]:.1f}/{lv[2]:.1f} dB (each step must drop > 1.5)"))
+    return out
 
 
 def docs_current(patch):
@@ -128,7 +156,7 @@ def docs_current(patch):
     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
 
 
-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, sample_rates, stability]
+CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, decay_tilt, sample_rates, stability]
 
 
 def report(patch, sr=48000):

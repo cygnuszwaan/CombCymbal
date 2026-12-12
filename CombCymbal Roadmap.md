@@ -11,22 +11,22 @@
 
 **Product.** A Plugdata/vanilla-Pd patch, `CombCymbal_v6b.pd`, modelling one cymbal per instance with the tutorial's method. Audio in (the stick transient, supplied by a separate synth), audio out (stereo). No MIDI.
 
-**Signal path.** Input is summed to mono and trimmed (`input`), then sent to the wash loop (`exc`), the combs (`direct`) and the output (`body`). Each channel has a wash loop: delay (`loop`) with slow vibrato (`vib`), three allpasses (`ap3` sets the third), self phase distortion (`drive`, `tone`) and a limiter, with loop gain `fbg`. Its output feeds 12 feedback combs in 3 banks (frequencies `f0` to `f11`, ring time `decay`, retune `pitch`, damping `damp`). Each bank has a highpass (`hp`) and a Hilbert frequency shifter (`shift`, bank multipliers 0.31, -0.67, 1.0). A final tone comb, highpass and `level` follow, with a hard clip at 0.95.
+**Signal path.** Input is summed to mono and trimmed (`input`), then sent to the wash loop (`exc`), the combs (`direct`) and the output (`body`). Each channel has a wash loop: delay (`loop`) with slow vibrato (`vib`), three allpasses (`ap3` sets the third), self phase distortion (`drive`, `tone`) and a limiter, with loop gain `fbg`. Its output feeds 12 feedback combs in 3 banks (frequencies `f0` to `f11`, retune `pitch`, damping `damp`). Ring time is per bank: bank 1 rings for `decay` seconds, bank 2 for `decay` x 2^-`tilt` and bank 3 for `decay` x 2^-2`tilt` (`tilt` -1 to 2; 0 makes the banks equal, positive shortens the upper banks, negative lengthens them; all factory presets ship at 0). Each bank has a highpass (`hp`) and a Hilbert frequency shifter (`shift`, bank multipliers 0.31, -0.67, 1.0). A final tone comb, highpass and `level` follow, with a hard clip at 0.95.
 
 **Stereo.** Left and right run separate loops and comb banks. Width comes only from `spread` (0 to 0.25 ms, offset of the phase-distortion delay in opposite directions). The right loop's feedback is pulled toward the left's as `spread` approaches 0 (fully coupled at 0, independent from 0.05 ms), so 0 is true mono even after wide ringing. Comb tails from before the change fade by the comb decay time.
 
-**Presets.** TYPE (closed, open, ride, crash) and SLOT (0 factory, 1 to 8 user) load immediately. A text bank saved inside the patch (36 lines of 34 numbers: 32 user slots, then 4 factory rows) holds them; SAVE writes the current knobs into the selected user slot; EXPORT/IMPORT use `cymbal_presets.txt` beside the patch. Column order: `loop drive tone vib fbg decay shift damp hp level noise ndec natk body sdec sfreq saw exc direct ap3 pitch f0 to f11 spread`. Six of these (`noise`, `ndec`, `natk`, `sdec`, `sfreq`, `saw`) are legacy columns kept so older preset files still import; they do nothing.
+**Presets.** TYPE (closed, open, ride, crash) and SLOT (0 factory, 1 to 8 user) load immediately. A text bank saved inside the patch (36 lines of 35 numbers: 32 user slots, then 4 factory rows) holds them; SAVE writes the current knobs into the selected user slot; EXPORT/IMPORT use `cymbal_presets.txt` beside the patch. Column order: `loop drive tone vib fbg decay shift damp hp level noise ndec natk body sdec sfreq saw exc direct ap3 pitch f0 to f11 spread tilt`. Importing an older 34-number file leaves `tilt` at its current value (untested). Six of these (`noise`, `ndec`, `natk`, `sdec`, `sfreq`, `saw`) are legacy columns kept so older preset files still import; they do nothing.
 
 **Known limits.** Vanilla Pd cannot run a feedback delay shorter than one 64-sample block, so comb frequencies above about 690 Hz are clamped. The sliders are not mapped to DAW automation. Saved user presets inside a DAW project are untested. Tunings are set by ear. The only nonlinearity sits upstream of the combs.
 
-**Harness (`harness/`).** Needs Python 3 with numpy and vanilla Pd 0.54 or newer (`pd` on PATH, or set `PD`). The patch is copied to a temp folder with its `dac~` and `adc~ 1 2` swapped for taps, so the patch must keep exactly one of each. Run from the repo root (whole suite takes a few seconds):
+**Harness (`harness/`).** Needs Python 3 with numpy and vanilla Pd 0.54 or newer (`pd` on PATH, or set `PD`; on macOS `PD=/Applications/Pd-0.57-0.app/Contents/Resources/bin/pd`). The patch is copied to a temp folder with its `dac~` and `adc~ 1 2` swapped for taps, so the patch must keep exactly one of each. Run from the repo root (whole suite takes a few seconds):
 - `python harness/run.py tests [check ...]` runs the regression checks and exits 1 on failure.
 - `python harness/run.py report [--json FILE]` prints peak, T60 per octave band, brightness over time, stereo figures and a hit-train swell curve for each factory type.
-- `python harness/run.py compare REF.wav --type N` prints the same figures for a reference recording and the patch side by side. The patch is excited by stand-in transients (`pdrender.exciter`), not the reference's own attack.
+- `python harness/run.py compare REF.wav --type N [--tilt T]` prints the same figures for a reference recording and the patch side by side. The patch is excited by stand-in transients (`pdrender.exciter`), not the reference's own attack; `--tilt` overrides the preset's decay tilt for the patch render.
 - Options: `--patch FILE` (default: the last `CombCymbal*.pd` by name), `--sr RATE`.
 - Metric limits: T60 comes from the -5 to -25 dB span of band energy and is left blank if the tail is too long for the render; brightness is a plain spectral centroid.
 
-Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 0), `mono_after_rehit` (wide ringing, then spread 0, then a re-hit is mono to -60 dB), `width_present` (factory ride and crash stay wide), `factory_levels` (each type audible and below the clipper; the crash peaks within about 0.3 dB of it), `preset_roundtrip` (slot save/switch/reload, 36-line export), `sample_rates` (44.1 to 192 kHz), `stability` (extreme settings, 120 random hits, finite, clipped, and decaying afterwards), `docs_current`.
+Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 0), `mono_after_rehit` (wide ringing, then spread 0, then a re-hit is mono to -60 dB), `width_present` (factory ride and crash stay wide), `factory_levels` (each type audible and below the clipper; the crash peaks within about 0.3 dB of it), `preset_roundtrip` (slot save/switch/reload including tilt, 36-line export of 35 numbers), `decay_tilt` (bank decays equal decay x 2^-n x tilt exactly, and the tail level falls as tilt rises, on ride and crash), `sample_rates` (44.1 to 192 kHz), `stability` (extreme settings, 120 random hits, finite, clipped, and decaying afterwards), `docs_current`.
 
 ## Active regression risks
 - **Mono at spread 0.** Any change to the wash loop or the right-hand feedback coupling can reintroduce stereo that persists through re-excitation (guarded by `mono_after_rehit`).
@@ -37,10 +37,9 @@ Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 
 ## Roadmap (remaining work)
 
 **Phase 0: quick wins in the patch (small).** Works within the 64-sample limit.
-1. Per-bank decay tilt: banks 2 and 3 decay faster than bank 1, since highs die sooner than mids.
-2. Tuning generator: button that creates a comb set from even average spacing plus jitter (plates have roughly even modal density), with per-comb lock.
-3. Coupling slider: morph the 12 combs from independent to a feedback delay network with a lossless mixing matrix and per-line damping. Needs listening tests, since mixing may blur the tuning.
-4. Optional: flush comb tails to mono at spread 0.
+1. Tuning generator: button that creates a comb set from even average spacing plus jitter (plates have roughly even modal density), with per-comb lock.
+2. Coupling slider: morph the 12 combs from independent to a feedback delay network with a lossless mixing matrix and per-line damping. Needs listening tests, since mixing may blur the tuning.
+3. Optional: flush comb tails to mono at spread 0.
 
 **Phase 1 remainder: reference fitting (needs reference recordings you can use).** Automatic search over comb tunings, decay, tilt, shift and loop settings to match a reference's long-term spectrum and decay, using `compare`'s metrics. The result is a starting preset to refine by ear. Also: let the harness render a compiled core as well as the patch, so the same checks cover Phase 3.
 
@@ -55,7 +54,7 @@ Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 
 
 **Phase 4: extras (optional).** Serial comb mode (money-bag hat), ride bell (second loop and comb bank with crosstalk), randomise/mutate presets, more control over hit accumulation.
 
-**Order.** Phase 0 items 1 to 3, then Phase 1 remainder, then Phase 2 experiments chosen by the metrics, then Phase 3 once the model has settled, then Phase 4.
+**Order.** Phase 0 items 1 and 2, then Phase 1 remainder, then Phase 2 experiments chosen by the metrics, then Phase 3 once the model has settled, then Phase 4.
 
 ## Open decisions
 Target platforms and DAWs; CLAP, VST3 or both first; distribution (personal, free, commercial; affects framework licence); whether reference recordings are available; whether the Pd version continues alongside the compiled one.

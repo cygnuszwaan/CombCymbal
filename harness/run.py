@@ -3,7 +3,7 @@
 
   python harness/run.py tests [name ...]        regression checks (exit code 1 on failure)
   python harness/run.py report [--json FILE]    metrics for the four factory types
-  python harness/run.py compare REF.wav --type N [--hit TIME]
+  python harness/run.py compare REF.wav --type N [--tilt T]
                                                  the same metrics for a reference recording next to the patch
 
 Options: --patch FILE (default: the highest-versioned CombCymbal*.pd in the repo root), --sr RATE.
@@ -58,7 +58,7 @@ def cmd_compare(a):
     t0 = max(int(np.argmax(m > m.max() * 0.01)) / sr - 0.005, 0)   # onset: first sample above -40 dB of peak
     dur = len(L) / sr - t0
     ref = M.summary(L, R, sr, t0)
-    r = P.render(a.patch, min(dur, 12.0), sr, P.exciter(P.TYPE_EXCITER[a.type], sr), [checks._setup(a.type), P.hit(0.0)])
+    r = P.render(a.patch, min(dur, 12.0), sr, P.exciter(P.TYPE_EXCITER[a.type], sr), [checks._setup(a.type, *([f"tilt-in {a.tilt}"] if a.tilt is not None else [])), P.hit(0.0)])
     out = M.summary(r.L, r.R, sr, 0.0)
     print(f"reference onset {t0:.3f} s, length {dur:.1f} s, {sr} Hz{' (mono file)' if x.shape[1] == 1 else ''}")
     for k in ref:
@@ -73,6 +73,7 @@ def main():
     t = sub.add_parser("tests"); t.add_argument("names", nargs="*")
     r = sub.add_parser("report"); r.add_argument("--json")
     c = sub.add_parser("compare"); c.add_argument("ref"); c.add_argument("--type", type=int, required=True, choices=range(4))
+    c.add_argument("--tilt", type=float, default=None, help="override the preset's decay tilt for the patch render")
     a = ap.parse_args()
     a.patch = os.path.abspath(a.patch or default_patch())
     sys.exit({"tests": cmd_tests, "report": cmd_report, "compare": cmd_compare}[a.cmd](a))
