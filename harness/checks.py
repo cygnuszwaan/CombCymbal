@@ -65,11 +65,11 @@ def stability(patch, tail_drop_db=20.0):
     out = []
     sr = 48000
     extremes = {
-        "max feedback": ["drive-in 3", "fbg-in 0.995", "decay-in 8", "vib-in 1", "ap3-in 0.9", "shift-in 400", "exc-in 1",
+        "max feedback": ["drive-in 3", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "vib-in 1", "ap3-in 0.9", "shift-in 400", "exc-in 1",
                          "direct-in 1", "body-in 1", "input-in 2", "level-in 1", "spread-in 0.25", "tone-in 12000", "loop-in 12"],
-        "short loop, high pitch": ["drive-in 3", "fbg-in 0.995", "decay-in 8", "pitch-in 2", "loop-in 1.5", "exc-in 1",
+        "short loop, high pitch": ["drive-in 3", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "pitch-in 2", "loop-in 1.5", "exc-in 1",
                                    "direct-in 1", "input-in 2", "level-in 1", "spread-in 0.25"],
-        "low pitch": ["drive-in 1", "fbg-in 0.995", "decay-in 8", "pitch-in 0.5", "exc-in 1", "input-in 2", "level-in 1"],
+        "low pitch": ["drive-in 1", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "pitch-in 0.5", "exc-in 1", "input-in 2", "level-in 1"],
     }
     rng = np.random.default_rng(7)
     times = np.sort(rng.uniform(0.1, 8.0, 120))
@@ -101,7 +101,7 @@ def sample_rates(patch):
 
 
 def preset_roundtrip(patch):
-    """Save a user slot, switch away, switch back: values return (tilt included). Export writes 36 lines of 35 numbers,
+    """Save a user slot, switch away, switch back: values return (tilt included). Export writes 36 lines of 29 numbers,
     with the saved tilt as the last number of the saved slot's line."""
     sr = 48000
     ev = [_setup(3), P.msg(0.0, "slot 3"),
@@ -115,11 +115,23 @@ def preset_roundtrip(patch):
     path = os.path.join(r.dir, "cymbal_presets.txt")
     lines = open(path).read().split("\n") if os.path.exists(path) else []
     lines = [l for l in lines if l.strip()]
-    ok_file = (len(lines) == 36 and all(len(l.replace(";", "").split()) == 35 for l in lines)
+    ok_file = (len(lines) == 36 and all(len(l.replace(";", "").split()) == 29 for l in lines)
                and float(lines[3 * 8 + 3 - 1].replace(";", "").split()[-1]) == 0.75)
     import shutil; shutil.rmtree(r.dir, ignore_errors=True)
     return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}"),
             (ok_file, f"export: {len(lines)} lines")]
+
+
+def wash_curve(patch):
+    """The wash slider is logarithmic in the loss (1 - gain): position 0 is off, 1 gives gain 0.996, and each equal step
+    in position multiplies the loss by the same factor, so the sweet spot near 1 gets the travel."""
+    out = []
+    for w in (0.0, 0.3, 0.5, 0.8, 1.0):
+        r = P.render(patch, 0.2, 48000, None, [P.msg(0.0, f"wash-in {w}")], probes=["fbg"])
+        got = ([v for n, v in r.probes if n == "fbg"] or [float("nan")])[-1]
+        want = 0.0 if w == 0 else 1 - 0.2 * 0.02 ** w
+        out.append((abs(got - want) < 2e-6, f"position {w}: loop gain {got:.6f} (want {want:.6f})"))
+    return out
 
 
 def decay_tilt(patch):
@@ -156,7 +168,7 @@ def docs_current(patch):
     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
 
 
-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, decay_tilt, sample_rates, stability]
+CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, decay_tilt, sample_rates, stability]
 
 
 def report(patch, sr=48000):

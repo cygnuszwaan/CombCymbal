@@ -9,6 +9,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 PD = os.environ.get("PD", "pd")
+
+
+def wash_pos(gain):
+    """Slider position (the `wash-in` value) that gives a wash loop gain; inverse of the patch's log mapping."""
+    import math
+    return 0.0 if gain <= 0 else math.log((1 - gain) / 0.2) / math.log(0.02)
 T0 = 300  # ms from load until recording starts (setup messages use negative times)
 
 TAP = ("#N canvas 0 0 200 200 12;\n#X obj 10 10 inlet~;\n#X obj 90 10 inlet~;\n"
