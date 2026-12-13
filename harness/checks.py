@@ -69,6 +69,8 @@ def stability(patch, tail_drop_db=20.0):
                          "direct-in 1", "body-in 1", "input-in 2", "level-in 1", "spread-in 0.25", "tone-in 12000", "loop-in 12"],
         "short loop, high pitch": ["drive-in 3", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "pitch-in 2", "loop-in 1.5", "exc-in 1",
                                    "direct-in 1", "input-in 2", "level-in 1", "spread-in 0.25"],
+        "max ring": ["drive-in 3", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "exc-in 1", "direct-in 1", "input-in 2", "level-in 1",
+                     "spread-in 0.25"] + [f"q{i}-in 4" for i in range(12)],
         "low pitch": ["drive-in 1", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "pitch-in 0.5", "exc-in 1", "input-in 2", "level-in 1"],
     }
     rng = np.random.default_rng(7)
@@ -101,25 +103,28 @@ def sample_rates(patch):
 
 
 def preset_roundtrip(patch):
-    """Save a user slot, switch away, switch back: values return (tilt included). Export writes 36 lines of 29 numbers,
-    with the saved tilt as the last number of the saved slot's line."""
+    """Save a user slot, switch away, switch back: values return (tilt and ring multipliers included). Export writes 36
+    lines of 41 numbers, with the saved tilt at column 29 and the saved q3 at column 32 of the saved slot's line."""
     sr = 48000
     ev = [_setup(3), P.msg(0.0, "slot 3"),
-          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "bank-save bang", "bank-export bang"),
-          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
-    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt"], keep_dir=True)
+          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "q3-in 2.5", "bank-save bang", "bank-export bang"),
+          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5", "q3-in 0.4"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
+    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt", "q3"], keep_dir=True)
     dec = [v for n, v in r.probes if n == "decay"]
     f0 = [v for n, v in r.probes if n == "f0"]
     tl = [v for n, v in r.probes if n == "tilt"]
-    back = dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
+    q3 = [v for n, v in r.probes if n == "q3"]
+    back = (dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
+            and q3[-3:] == [0.4, 1.0, 2.5])
     path = os.path.join(r.dir, "cymbal_presets.txt")
     lines = open(path).read().split("\n") if os.path.exists(path) else []
     lines = [l for l in lines if l.strip()]
-    ok_file = (len(lines) == 36 and all(len(l.replace(";", "").split()) == 29 for l in lines)
-               and float(lines[3 * 8 + 3 - 1].replace(";", "").split()[-1]) == 0.75)
+    row = lambda l: l.replace(";", "").split()
+    ok_file = (len(lines) == 36 and all(len(row(l)) == 41 for l in lines)
+               and float(row(lines[3 * 8 + 3 - 1])[28]) == 0.75 and float(row(lines[3 * 8 + 3 - 1])[32]) == 2.5)
     import shutil; shutil.rmtree(r.dir, ignore_errors=True)
-    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}"),
-            (ok_file, f"export: {len(lines)} lines")]
+    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}, q3 {q3[-3:]}"),
+            (ok_file, f"export: {len(lines)} lines of {sorted({len(row(l)) for l in lines})} numbers")]
 
 
 def wash_curve(patch):
@@ -141,7 +146,8 @@ def tuning_generator(patch):
     and an extreme generated tuning still renders finite and under the clipper."""
     out = []
     fs = [f"f{i}" for i in range(12)]
-    other = ["fbg", "decay", "tilt", "vib", "drive", "shift"]
+    other = ["fbg", "decay", "tilt", "vib", "drive", "shift"] + [f"q{i}" for i in range(12)]
+    qs = [f"q{i}" for i in range(12)]
 
     def go(*groups, probes=()):
         ev = [P.msg(0.05 * k, *g) for k, g in enumerate(groups)]
@@ -170,12 +176,39 @@ def tuning_generator(patch):
     out.append((seeds[-1] == 6 and seeds[-2] == 5 and vn == vd, f"next seed: {seeds[-2]:.0f} -> {seeds[-1]:.0f}, same tuning as typing 6: {vn == vd}"))
     _, ga, _ = go(p(1, 5), ("gen-go bang",), probes=other); _, gb, _ = go(p(1, 5), probes=other)
     out.append((all(ga(n) == gb(n) for n in other) and ga("genseed") == gb("genseed"),
-                "generating sends nothing to wash, decay, tilt, vibrato, drive, shift or the seed"))
+                "generating (ring spread 0) sends nothing to wash, decay, tilt, vibrato, drive, shift, any ring multiplier or the seed"))
+    # ring spread: q_i = 2^(2 s (2 v - 1)) with v the integer-exact generator state (seed -> 17 + i steps of x*75+74 mod 65537)
+    def lcg(seed, n):
+        x = abs(int(seed)) % 65537
+        for _ in range(n):
+            x = (x * 75 + 74) % 65537
+        return x
+
+    def rq(seed, s):
+        return [2 ** (2 * s * (2 * lcg(seed, 17 + i) / 65537 - 1)) for i in range(12)]
+
+    def gq(seed, s, extra=()):
+        vq, get, _ = go(p(1, seed) + (f"genring-in {s}",) + tuple(extra), ("gen-go bang",), probes=qs)
+        return vq, [(get(n) or [float("nan")])[-1] for n in qs], get
+    vf0, _, _ = go(p(1, 7), ("gen-go bang",))
+    for s in (0.5, 1.0):
+        vf, q, _ = gq(7, s)
+        want = rq(7, s)
+        ok = all(abs(a - b) <= 2e-4 * b for a, b in zip(q, want)) and vf == vf0 and all(0.25 - 1e-6 <= a <= 4 + 1e-6 for a in q)
+        out.append((ok, f"ring spread {s}: q = {[round(a, 2) for a in q]} (matches 2^(2s(2v-1)) from the seed: {all(abs(a - b) <= 2e-4 * b for a, b in zip(q, want))}; "
+                        f"frequencies identical to spread 0: {vf == vf0})"))
+    _, qa, _ = gq(7, 1.0); _, qb, _ = gq(7, 1.0); _, qc, _ = gq(8, 1.0)
+    out.append((qa == qb and qa != qc, f"ring spread: seed 7 repeats exactly: {qa == qb}; seed 8 differs: {qa != qc}"))
+    _, ql, _ = gq(7, 1.0, ("lock4 1",)); _, qu, _ = gq(7, 1.0)
+    out.append((abs(ql[4] - 1.0) < 1e-9 and ql[4] != qu[4] and all(a == b for i, (a, b) in enumerate(zip(ql, qu)) if i != 4),
+                f"lock on comb 4 keeps its ring multiplier at {ql[4]} (unlocked run gives {qu[4]:.2f}); the other 11 are unaffected"))
+    _, qz, _ = gq(7, 0.0)
+    out.append((qz == [1.0] * 12, f"ring spread back at 0: q stays {sorted(set(qz))}"))
     sr = 48000
-    ev = [_setup(3), P.msg(0.0, "genlo-in 30", "genhi-in 680", "genjit-in 1", "genseed-in 11", "gen-go bang"), P.hit(0.05)]
+    ev = [_setup(3), P.msg(0.0, "genlo-in 30", "genhi-in 680", "genjit-in 1", "genseed-in 11", "genring-in 1", "gen-go bang"), P.hit(0.05)]
     r = P.render(patch, 4.0, sr, P.exciter(P.TYPE_EXCITER[3], sr), ev)
     pk = float(max(np.abs(r.L).max(), np.abs(r.R).max()))
-    out.append((bool(np.isfinite(r.L).all() and np.isfinite(r.R).all()) and pk < 1.0, f"extreme generated tuning on the crash: finite, peak {20 * np.log10(pk):.1f} dB"))
+    out.append((bool(np.isfinite(r.L).all() and np.isfinite(r.R).all()) and pk < 1.0, f"extreme generated tuning and ring spread 1 on the crash: finite, peak {20 * np.log10(pk):.1f} dB"))
     return out
 
 
@@ -202,6 +235,46 @@ def decay_tilt(patch):
     return out
 
 
+def _t60(x, sr, t0=1.0, t1=3.0):
+    """Decay time (-60 dB) from a straight line fitted to 0.25 s window levels between t0 and t1 seconds."""
+    ts, db = [], []
+    k = t0
+    while k + 0.25 <= t1 + 1e-9:
+        seg = x[int(k * sr):int((k + 0.25) * sr)]
+        ts.append(k + 0.125); db.append(10 * np.log10(float((seg ** 2).mean()) + 1e-30)); k += 0.25
+    return -60.0 / float(np.polyfit(ts, db, 1)[0])
+
+
+def ring_multiplier(patch):
+    """Per-comb ring multiplier q: every factory type loads with all twelve at 1; with the other eleven combs at the
+    shortest ring (q 0.1) and no wash, the one comb left ringing decays in decay x bank factor x q seconds (bank factor
+    2^-tilt for bank 2, so tilt still applies), in both channels, whichever of q and decay is set first."""
+    out = []
+    qn = [f"q{i}" for i in range(12)]
+    ok, seen = True, []
+    for ty in range(4):
+        r = P.render(patch, 0.2, 48000, None, [_setup(ty)], probes=qn)
+        last = [([v for n, v in r.probes if n == k] or [float("nan")])[-1] for k in qn]
+        ok &= last == [1.0] * 12
+        seen.append(sorted(set(last)))
+    out.append((ok, f"factory types 0 to 3 load every q at {seen}"))
+    iso = ["exc-in 0", "body-in 0", "direct-in 1", "drive-in 0", "wash-in 0", "hp-in 50", "shift-in 0", "pitch-in 1",
+           "level-in 1", "input-in 1", "damp-in 18000"]
+    sr = 48000
+    # (comb, Hz, q, decay, tilt, wanted ring time, q first)
+    for k, f, q, dec, tilt, want, qfirst in ((0, 200, 0.5, 4, 0, 2.0, False), (0, 200, 4, 1, 0, 4.0, False), (0, 200, 4, 1, 0, 4.0, True),
+                                             (0, 200, 2, 2, 0, 4.0, False), (7, 300, 2, 4, 1, 4.0, False)):
+        others = [f"q{i}-in 0.1" for i in range(12) if i != k]
+        mine = [f"q{k}-in {q}"]
+        rest = [f"decay-in {dec}", f"tilt-in {tilt}", f"f{k}-in {f}"]
+        msgs = iso + others + (mine + rest if qfirst else rest + mine)
+        r = P.render(patch, 4.0, sr, P.exciter("hat", sr), [_setup(3), P.msg(-0.1, *msgs), P.hit(0.05)])
+        tl, tr = _t60(r.L, sr), _t60(r.R, sr)
+        out.append((abs(tl - want) <= 0.03 * want and abs(tr - want) <= 0.03 * want,
+                    f"comb {k} at {f} Hz, decay {dec}, tilt {tilt:+}, q {q}{' set first' if qfirst else ''}: rings {tl:.2f} s left, {tr:.2f} s right (want {want})"))
+    return out
+
+
 def docs_current(patch):
     """Every CombCymbal*.pd named in the documents exists, and the documents name the patch in the repo."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -213,7 +286,7 @@ def docs_current(patch):
     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
 
 
-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, sample_rates, stability]
+CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, ring_multiplier, sample_rates, stability]
 
 
 def report(patch, sr=48000):
