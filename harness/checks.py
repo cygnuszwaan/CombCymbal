@@ -61,7 +61,8 @@ def factory_levels(patch):
 
 def stability(patch, tail_drop_db=20.0):
     """Extreme settings, 120 random hits in 8 s: output stays finite and under the clipper, and the wash
-    decays rather than self-oscillating once hits stop."""
+    decays rather than self-oscillating once hits stop. With the ring EQ boosted the tails are far longer, so those cases
+    get 60 s instead of 30 before the tail is measured."""
     out = []
     sr = 48000
     extremes = {
@@ -75,19 +76,22 @@ def stability(patch, tail_drop_db=20.0):
     }
     for name in ("max feedback", "max ring"):
         extremes[name + ", coupled"] = extremes[name] + ["couple-in 1"]
+    for name in ("max feedback", "max ring", "max ring, coupled", "low pitch"):
+        extremes[name + ", eq boost"] = extremes[name] + ["eqgain-in 4", "eqfreq-in 400", "eqq-in 0.3"]
     rng = np.random.default_rng(7)
     times = np.sort(rng.uniform(0.1, 8.0, 120))
     vels = rng.uniform(0.2, 1.0, 120)
     for name, msgs in extremes.items():
         ev = [_setup(3), P.msg(-0.1, *msgs)] + [P.hit(float(t), float(v)) for t, v in zip(times, vels)]
-        r = P.render(patch, 30.0, sr, P.exciter("crash", sr), ev)
+        dur = 60 if "eq boost" in name else 30
+        r = P.render(patch, float(dur), sr, P.exciter("crash", sr), ev)
         x = np.stack([r.L, r.R])
         fin = bool(np.isfinite(x).all())
         pk = M.peak_db(x) if fin else float("nan")
         busy = M.rms_db(x[:, int(6 * sr):int(8 * sr)])
-        tail = M.rms_db(x[:, int(28 * sr):int(30 * sr)])
+        tail = M.rms_db(x[:, int((dur - 2) * sr):int(dur * sr)])
         out.append((fin and pk <= CLIP_DB + 0.01 and tail <= busy - tail_drop_db,
-                    f"{name}: finite={fin}, peak {pk:.1f} dB, rms {busy:.1f} dB busy -> {tail:.1f} dB after 20 s of silence"))
+                    f"{name}: finite={fin}, peak {pk:.1f} dB, rms {busy:.1f} dB busy -> {tail:.1f} dB after {dur - 10} s of silence"))
     return out
 
 
@@ -105,30 +109,32 @@ def sample_rates(patch):
 
 
 def preset_roundtrip(patch):
-    """Save a user slot, switch away, switch back: values return (tilt, ring multipliers and coupling included). Export
-    writes 36 lines of 42 numbers, with the saved tilt at column 29, q3 at column 33 and couple at column 42 of the saved
-    slot's line."""
+    """Save a user slot, switch away, switch back: values return (tilt, ring multipliers, coupling, ring EQ and mutes
+    included). Export writes 36 lines of 57 numbers, with the saved tilt at column 29, q3 at column 33, couple at 42,
+    eqfreq, eqgain and eqq at 43 to 45 and mute2 at 48 of the saved slot's line."""
     sr = 48000
     ev = [_setup(3), P.msg(0.0, "slot 3"),
-          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "q3-in 2.5", "couple-in 0.6", "bank-save bang", "bank-export bang"),
-          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5", "q3-in 0.4", "couple-in 0.2"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
-    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt", "q3", "couple"], keep_dir=True)
+          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "q3-in 2.5", "couple-in 0.6", "eqfreq-in 1234", "eqgain-in 1.5", "eqq-in 4", "mute2-in 1", "bank-save bang", "bank-export bang"),
+          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5", "q3-in 0.4", "couple-in 0.2", "eqfreq-in 500", "eqgain-in -1", "eqq-in 1", "mute2-in 0"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
+    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt", "q3", "couple", "eqfreq", "eqgain", "eqq", "mute2"], keep_dir=True)
     dec = [v for n, v in r.probes if n == "decay"]
     f0 = [v for n, v in r.probes if n == "f0"]
     tl = [v for n, v in r.probes if n == "tilt"]
     q3 = [v for n, v in r.probes if n == "q3"]
     cp = [round(v, 4) for n, v in r.probes if n == "couple"]
-    back = (cp[-3:] == [0.2, 0.0, 0.6] and dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
+    eq = [[v for n, v in r.probes if n == k][-3:] for k in ("eqfreq", "eqgain", "eqq", "mute2")]
+    back = (eq == [[500, 3000, 1234], [-1, 0, 1.5], [1, 2, 4], [0, 0, 1]] and cp[-3:] == [0.2, 0.0, 0.6] and dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
             and q3[-3:] == [0.4, 1.0, 2.5])
     path = os.path.join(r.dir, "cymbal_presets.txt")
     lines = open(path).read().split("\n") if os.path.exists(path) else []
     lines = [l for l in lines if l.strip()]
     row = lambda l: l.replace(";", "").split()
-    ok_file = (len(lines) == 36 and all(len(row(l)) == 42 for l in lines)
+    ok_file = (len(lines) == 36 and all(len(row(l)) == 57 for l in lines)
                and float(row(lines[3 * 8 + 3 - 1])[28]) == 0.75 and float(row(lines[3 * 8 + 3 - 1])[32]) == 2.5
-               and abs(float(row(lines[3 * 8 + 3 - 1])[41]) - 0.6) < 1e-4)
+               and abs(float(row(lines[3 * 8 + 3 - 1])[41]) - 0.6) < 1e-4
+               and [float(v) for v in row(lines[3 * 8 + 3 - 1])[42:45]] == [1234, 1.5, 4] and float(row(lines[3 * 8 + 3 - 1])[47]) == 1)
     import shutil; shutil.rmtree(r.dir, ignore_errors=True)
-    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}, q3 {q3[-3:]}, couple {cp[-3:]}"),
+    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}, q3 {q3[-3:]}, couple {cp[-3:]}, eq and mute2 {eq}"),
             (ok_file, f"export: {len(lines)} lines of {sorted({len(row(l)) for l in lines})} numbers")]
 
 
@@ -311,6 +317,72 @@ def coupling(patch):
     return out
 
 
+def _band(x, sr, f, width=6.0):
+    """Keep a narrow Gaussian band (sigma = width Hz) around f. No sharp edges, so a hit does not smear into the tail."""
+    X = np.fft.rfft(x, 2 * len(x))
+    X *= np.exp(-0.5 * ((np.fft.rfftfreq(2 * len(x), 1 / sr) - f) / width) ** 2)
+    return np.fft.irfft(X)[:len(x)]
+
+
+def ring_eq(patch):
+    """Ring EQ inside the comb loops: at the peak the ring time is scaled by 2^gain, a distant partial is left alone, gain
+    0 does nothing whatever the frequency and Q, sweeping the sliders while ringing stays bounded, and spread 0 stays mono."""
+    out = []
+    sr = 48000
+    iso = ["exc-in 0", "body-in 0", "direct-in 1", "drive-in 0", "wash-in 0", "hp-in 50", "shift-in 0", "pitch-in 1",
+           "level-in 0.3", "input-in 1", "damp-in 18000", "tilt-in 0", "decay-in 2"] + [f"f{i}-in 200" for i in range(12)]
+
+    def render(*msgs):
+        return P.render(patch, 4.0, sr, P.exciter("hat", sr), [_setup(3), P.msg(-0.1, *iso, *msgs), P.hit(0.05)]).L
+    for g, f0, coupled in ((1, 200, 0), (-1, 200, 0), (1, 1000, 0), (1, 200, 1)):
+        x = render(f"eqfreq-in {f0}", f"eqgain-in {g}", "eqq-in 8", f"couple-in {coupled}")
+        other = 1000 if f0 == 200 else 200
+        at, away = _t60(_band(x, sr, f0), sr), _t60(_band(x, sr, other), sr)
+        want = 2.0 * 2 ** g
+        out.append((abs(at - want) <= 0.08 * want and abs(away - 2.0) <= 0.1,
+                    f"gain {g:+} at {f0} Hz, couple {coupled}: rings {at:.2f} s there (want {want}), {away:.2f} s at {other} Hz (want 2.0)"))
+    a, b = render("eqgain-in 0", "eqfreq-in 200", "eqq-in 12"), render("eqgain-in 0", "eqfreq-in 9000", "eqq-in 0.3")
+    out.append((bool((a == b).all()), "gain 0: identical output for any frequency and Q"))
+    ev = [_setup(3), P.msg(-0.1, "couple-in 0.5", "decay-in 8"), P.hit(0.05), P.hit(1.0)]
+    rng = np.random.default_rng(3)
+    ev += [P.msg(0.1 + 0.02 * k, f"eqfreq-in {100 * 160 ** rng.random():.1f}", f"eqgain-in {rng.uniform(-4, 4):.2f}",
+                 f"eqq-in {0.3 * 40 ** rng.random():.2f}") for k in range(150)]
+    for rate in (44100, 192000):
+        r = P.render(patch, 5.0, rate, P.exciter("crash", rate), ev)
+        fin = bool(np.isfinite(r.L).all() and np.isfinite(r.R).all())
+        tail = M.rms_db(r.L[int(4.5 * rate):])
+        out.append((fin and -90 < tail < -3, f"random slider jumps every 20 ms at {rate} Hz: finite={fin}, level afterwards {tail:.1f} dB"))
+    r = P.render(patch, 3.0, sr, P.exciter("crash", sr), [_setup(3), P.msg(-0.1, "spread-in 0", "eqgain-in 3", "eqfreq-in 400"), P.hit(0.05)])
+    d = float(np.abs(r.L - r.R).max())
+    out.append((d == 0.0, f"spread 0 with boost: max|L-R| = {d:.3g}"))
+    return out
+
+
+def mute_solo(patch):
+    """Mute and solo gate comb output taps: all muted is silent, solo equals muting the other eleven, solo overrides mute,
+    the single solos add up to the full sound, unmuting restores it exactly, and the clear buttons work."""
+    sr = 48000
+    base = ["body-in 0", "couple-in 0.5", "level-in 0.03"]
+
+    def render(*msgs, later=()):
+        ev = [_setup(3), P.msg(-0.15, *base, *msgs)] + ([P.msg(-0.05, *later)] if later else []) + [P.hit(0.05)]
+        return P.render(patch, 1.5, sr, P.exciter("crash", sr), ev).L
+    full = render()
+    allm = [f"mute{i}-in 1" for i in range(12)]
+    silent = float(np.abs(render(*allm)).max())
+    others = render(*[f"mute{i}-in 1" for i in range(12) if i != 5])
+    solo = render("solo5-in 1")
+    over = render("mute5-in 1", "solo5-in 1")
+    parts = sum(render(f"solo{i}-in 1") for i in range(12))
+    err = M.rms_db(parts - full) - M.rms_db(full)
+    back = render(*allm, "solo3-in 1", later=("mute-clear bang", "solo-clear bang"))
+    return [(silent == 0.0 and M.peak_db(full) > -60, f"all muted: peak {silent:.3g}; unmuted {M.peak_db(full):.1f} dB"),
+            (bool((solo == others).all() and (over == solo).all()) and M.peak_db(solo) > -60,
+             f"solo 5 equals muting the other 11: {bool((solo == others).all())}; solo overrides mute: {bool((over == solo).all())}"),
+            (err < -60, f"the 12 solos add up to the full sound: error {err:.0f} dB"),
+            (bool((back == full).all()), f"unmute all and clear solo restore the sound exactly: {bool((back == full).all())}")]
+
+
 def docs_current(patch):
     """Every CombCymbal*.pd named in the documents exists, and the documents name the patch in the repo."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -322,7 +394,7 @@ def docs_current(patch):
     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
 
 
-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, ring_multiplier, coupling, sample_rates, stability]
+CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, ring_multiplier, coupling, ring_eq, mute_solo, sample_rates, stability]
 
 
 def report(patch, sr=48000):
