@@ -73,6 +73,8 @@ def stability(patch, tail_drop_db=20.0):
                      "spread-in 0.25"] + [f"q{i}-in 4" for i in range(12)],
         "low pitch": ["drive-in 1", f"wash-in {P.wash_pos(0.995):.4f}", "decay-in 8", "pitch-in 0.5", "exc-in 1", "input-in 2", "level-in 1"],
     }
+    for name in ("max feedback", "max ring"):
+        extremes[name + ", coupled"] = extremes[name] + ["couple-in 1"]
     rng = np.random.default_rng(7)
     times = np.sort(rng.uniform(0.1, 8.0, 120))
     vels = rng.uniform(0.2, 1.0, 120)
@@ -103,27 +105,30 @@ def sample_rates(patch):
 
 
 def preset_roundtrip(patch):
-    """Save a user slot, switch away, switch back: values return (tilt and ring multipliers included). Export writes 36
-    lines of 41 numbers, with the saved tilt at column 29 and the saved q3 at column 32 of the saved slot's line."""
+    """Save a user slot, switch away, switch back: values return (tilt, ring multipliers and coupling included). Export
+    writes 36 lines of 42 numbers, with the saved tilt at column 29, q3 at column 33 and couple at column 42 of the saved
+    slot's line."""
     sr = 48000
     ev = [_setup(3), P.msg(0.0, "slot 3"),
-          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "q3-in 2.5", "bank-save bang", "bank-export bang"),
-          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5", "q3-in 0.4"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
-    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt", "q3"], keep_dir=True)
+          P.msg(0.1, "decay-in 6.5", "f0-in 222", "tilt-in 0.75", "q3-in 2.5", "couple-in 0.6", "bank-save bang", "bank-export bang"),
+          P.msg(0.3, "decay-in 1", "f0-in 150", "tilt-in -0.5", "q3-in 0.4", "couple-in 0.2"), P.msg(0.4, "slot 0"), P.msg(0.5, "slot 3")]
+    r = P.render(patch, 1.0, sr, None, ev, probes=["decay", "f0", "tilt", "q3", "couple"], keep_dir=True)
     dec = [v for n, v in r.probes if n == "decay"]
     f0 = [v for n, v in r.probes if n == "f0"]
     tl = [v for n, v in r.probes if n == "tilt"]
     q3 = [v for n, v in r.probes if n == "q3"]
-    back = (dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
+    cp = [round(v, 4) for n, v in r.probes if n == "couple"]
+    back = (cp[-3:] == [0.2, 0.0, 0.6] and dec[-3:] == [1.0, 3.5, 6.5] and f0[-3:] == [150.0, 103.0, 222.0] and tl[-3:] == [-0.5, 0.0, 0.75]
             and q3[-3:] == [0.4, 1.0, 2.5])
     path = os.path.join(r.dir, "cymbal_presets.txt")
     lines = open(path).read().split("\n") if os.path.exists(path) else []
     lines = [l for l in lines if l.strip()]
     row = lambda l: l.replace(";", "").split()
-    ok_file = (len(lines) == 36 and all(len(row(l)) == 41 for l in lines)
-               and float(row(lines[3 * 8 + 3 - 1])[28]) == 0.75 and float(row(lines[3 * 8 + 3 - 1])[32]) == 2.5)
+    ok_file = (len(lines) == 36 and all(len(row(l)) == 42 for l in lines)
+               and float(row(lines[3 * 8 + 3 - 1])[28]) == 0.75 and float(row(lines[3 * 8 + 3 - 1])[32]) == 2.5
+               and abs(float(row(lines[3 * 8 + 3 - 1])[41]) - 0.6) < 1e-4)
     import shutil; shutil.rmtree(r.dir, ignore_errors=True)
-    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}, q3 {q3[-3:]}"),
+    return [(back, f"slot switching: decay {dec[-3:]}, f0 {f0[-3:]}, tilt {tl[-3:]}, q3 {q3[-3:]}, couple {cp[-3:]}"),
             (ok_file, f"export: {len(lines)} lines of {sorted({len(row(l)) for l in lines})} numbers")]
 
 
@@ -275,6 +280,37 @@ def ring_multiplier(patch):
     return out
 
 
+def coupling(patch):
+    """Coupling matrix. Lossless: with equal ring times and no extra damping, the combs still decay in `decay` seconds at
+    any coupling (a matrix with gain or loss would change that). It really couples: one long-ringing comb among short ones
+    keeps its ring at 0 and hands energy to the others when coupled. It adds no stereo: spread 0 stays bit-identical."""
+    out = []
+    sr = 48000
+    iso = ["exc-in 0", "body-in 0", "direct-in 1", "drive-in 0", "wash-in 0", "hp-in 50", "shift-in 0", "pitch-in 1",
+           "level-in 0.3", "input-in 1", "damp-in 18000", "tilt-in 0"]
+
+    def render(c, *msgs):
+        r = P.render(patch, 4.0, sr, P.exciter("hat", sr), [_setup(3), P.msg(-0.1, *iso, *msgs, f"couple-in {c}"), P.hit(0.05)])
+        return r.L
+
+    for c in (0.0, 0.5, 1.0):
+        t = _t60(render(c, "decay-in 3"), sr)
+        out.append((abs(t - 3.0) <= 0.15, f"couple {c}: equal combs, decay 3 s: rings {t:.2f} s (want 3.0)"))
+    lone = ["decay-in 1", "f0-in 200", "q0-in 4"] + [f"q{i}-in 0.1" for i in range(1, 12)]
+    # coupled, the tail drops into numerical residue before the T60 fit window, so compare levels at 0.5 s instead
+    x, y = render(0.0, *lone), render(1.0, *lone)
+    a = _t60(x, sr)
+    la, lb = (M.rms_db(v[int(0.5 * sr):int(0.75 * sr)]) for v in (x, y))
+    out.append((abs(a - 4.0) <= 0.12 and lb < la - 40, f"one 4 s comb among 0.1 s combs: rings {a:.2f} s uncoupled; "
+                f"level at 0.5 s {la:.0f} dB uncoupled, {lb:.0f} dB at couple 1"))
+    for ty in (2, 3):
+        r = P.render(patch, 3.0, sr, P.exciter(P.TYPE_EXCITER[ty], sr),
+                     [_setup(ty), P.msg(-0.1, "spread-in 0", "couple-in 1"), P.hit(0.05), P.hit(0.4)])
+        d = float(np.abs(r.L - r.R).max())
+        out.append((d == 0.0 and M.peak_db(r.L) > -60, f"type {ty}, couple 1, spread 0: max|L-R| = {d:.3g}"))
+    return out
+
+
 def docs_current(patch):
     """Every CombCymbal*.pd named in the documents exists, and the documents name the patch in the repo."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -286,7 +322,7 @@ def docs_current(patch):
     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
 
 
-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, ring_multiplier, sample_rates, stability]
+CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, ring_multiplier, coupling, sample_rates, stability]
 
 
 def report(patch, sr=48000):
