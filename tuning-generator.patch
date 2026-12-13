@@ -1,0 +1,410 @@
+diff --git a/CombCymbal Roadmap.md b/CombCymbal Roadmap.md
+index 2ae4011..38e118d 100644
+--- a/CombCymbal Roadmap.md	
++++ b/CombCymbal Roadmap.md	
+@@ -16,6 +16,8 @@
+ 
+ **Stereo.** Left and right run separate loops and comb banks. Width comes only from `spread` (0 to 0.25 ms, offset of the phase-distortion delay in opposite directions). The right loop's feedback is pulled toward the left's as `spread` approaches 0 (fully coupled at 0, independent from 0.05 ms), so 0 is true mono even after wide ringing. Comb tails from before the change fade by the comb decay time.
+ 
++**Tuning generator.** Beside the comb frequencies: `low`, `high` (Hz), `jitter` (0 to 1) and `seed`, a `generate` button and a `next seed` button (adds 1, then generates), plus a lock tickbox per comb. It writes only `f0` to `f11`, so the wash and every other control stay as they are. Comb i gets `low + (high - low)/11 * (i + jitter * (u - 0.5))` with `u` from 0 to 1 drawn from the seed, so jitter 0 is exactly even, full jitter keeps the combs sorted (banks keep their low, mid and high roles), and the same seed always gives the same tuning on any platform (an integer-exact generator, not Pd's `random`). Results are clamped to 30 to 680 Hz. Locked combs are skipped. Defaults at load: low 100, high 660, jitter 0.5, seed 0. Tuning is saved with the preset like any other `f` value; the generator settings and locks are not saved.
++
+ **Presets.** TYPE (closed, open, ride, crash) and SLOT (0 factory, 1 to 8 user) load immediately. A text bank saved inside the patch (36 lines of 29 numbers: 32 user slots, then 4 factory rows) holds them; SAVE writes the current knobs into the selected user slot; EXPORT/IMPORT use `cymbal_presets.txt` beside the patch. Column order: `loop drive tone vib wash decay shift damp hp level body exc direct ap3 pitch f0 to f11 spread tilt` (`wash` is the slider position, not the gain).
+ 
+ **Known limits.** Vanilla Pd cannot run a feedback delay shorter than one 64-sample block, so comb frequencies above about 690 Hz are clamped. The sliders are not mapped to DAW automation. Saved user presets inside a DAW project are untested. Tunings are set by ear. The only nonlinearity sits upstream of the combs. **Wash swells:** the loop's real round trip is tens of ms (the three allpasses add group delay), so `fbg` 0.992 rings about 25 s, and with vibrato in a near-unity loop the level undulates by several dB over seconds, independently per channel once `spread` is 0.05 ms or more (the right loop's feedback is fully independent there). Roughly smooth below `fbg` 0.95, or at 0.97 with `vib` 0.1 or less. The factory crash (`fbg` 0.992, `vib` 0.5) ships in the swelling regime. Coupling the right loop's feedback partly to the left's aligns the swells but narrows the stereo image (stereo correlation 0.16 today, 0.6 at 70 % independence, 0.83 at 50 %).
+@@ -27,7 +29,7 @@
+ - Options: `--patch FILE` (default: the last `CombCymbal*.pd` by name), `--sr RATE`.
+ - Metric limits: T60 comes from the -5 to -25 dB span of band energy and is left blank if the tail is too long for the render; brightness is a plain spectral centroid.
+ 
+-Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 0), `mono_after_rehit` (wide ringing, then spread 0, then a re-hit is mono to -60 dB), `width_present` (factory ride and crash stay wide), `factory_levels` (each type audible and below the clipper; the crash peaks within about 0.3 dB of it), `preset_roundtrip` (slot save/switch/reload including tilt, 36-line export of 35 numbers), `wash_curve` (slider position to loop gain, log in the loss), `decay_tilt` (bank decays equal decay x 2^-n x tilt exactly, and the tail level falls as tilt rises, on ride and crash), `sample_rates` (44.1 to 192 kHz), `stability` (extreme settings, 120 random hits, finite, clipped, and decaying afterwards), `docs_current`.
++Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 0), `mono_after_rehit` (wide ringing, then spread 0, then a re-hit is mono to -60 dB), `width_present` (factory ride and crash stay wide), `factory_levels` (each type audible and below the clipper; the crash peaks within about 0.3 dB of it), `preset_roundtrip` (slot save/switch/reload including tilt, 36-line export of 35 numbers), `tuning_generator` (even spacing at jitter 0, sorted and bounded at full jitter, seed repeatability, locks, next seed, writes only the comb frequencies, extreme tuning stays finite and under the clipper), `wash_curve` (slider position to loop gain, log in the loss), `decay_tilt` (bank decays equal decay x 2^-n x tilt exactly, and the tail level falls as tilt rises, on ride and crash), `sample_rates` (44.1 to 192 kHz), `stability` (extreme settings, 120 random hits, finite, clipped, and decaying afterwards), `docs_current`.
+ 
+ ## Active regression risks
+ - **Mono at spread 0.** Any change to the wash loop or the right-hand feedback coupling can reintroduce stereo that persists through re-excitation (guarded by `mono_after_rehit`).
+@@ -38,9 +40,8 @@ Checks and what each protects: `mono_at_zero` (bit-identical channels at spread
+ ## Roadmap (remaining work)
+ 
+ **Phase 0: quick wins in the patch (small).** Works within the 64-sample limit.
+-1. Tuning generator: button that creates a comb set from even average spacing plus jitter (plates have roughly even modal density), with per-comb lock.
+-2. Coupling slider: morph the 12 combs from independent to a feedback delay network with a lossless mixing matrix and per-line damping. Needs listening tests, since mixing may blur the tuning.
+-3. Optional: flush comb tails to mono at spread 0.
++1. Coupling slider: morph the 12 combs from independent to a feedback delay network with a lossless mixing matrix and per-line damping. Needs listening tests, since mixing may blur the tuning.
++2. Optional: flush comb tails to mono at spread 0.
+ 
+ **Phase 1 remainder: reference fitting (needs reference recordings you can use).** Automatic search over comb tunings, decay, tilt, shift and loop settings to match a reference's long-term spectrum and decay, using `compare`'s metrics. The result is a starting preset to refine by ear. Also: let the harness render a compiled core as well as the patch, so the same checks cover Phase 3.
+ 
+@@ -55,7 +56,7 @@ Checks and what each protects: `mono_at_zero` (bit-identical channels at spread
+ 
+ **Phase 4: extras (optional).** Serial comb mode (money-bag hat), ride bell (second loop and comb bank with crosstalk), randomise/mutate presets, more control over hit accumulation.
+ 
+-**Order.** Phase 0 items 1 and 2, then Phase 1 remainder, then Phase 2 experiments chosen by the metrics, then Phase 3 once the model has settled, then Phase 4.
++**Order.** Phase 0 item 1, then Phase 1 remainder, then Phase 2 experiments chosen by the metrics, then Phase 3 once the model has settled, then Phase 4.
+ 
+ ## Open decisions
+ How the crash and ride wash should behave: tune `wash` and `vib` out of the swelling regime, keep slow swells as a feature (then decide how to make them correlated between channels without losing width, for example a shared wash with the right comb bank detuned), or express wash length in seconds.
+diff --git a/CombCymbal_v6b.pd b/CombCymbal_v6b.pd
+index b21b329..75e221e 100644
+--- a/CombCymbal_v6b.pd
++++ b/CombCymbal_v6b.pd
+@@ -98,7 +98,7 @@
+ #X floatatom 665 550 6 0 0 0 - level -;
+ #X text 720 550 volume;
+ #X obj 20 600 cnv 15 880 160 empty empty empty 0 0 0 12 #262626 #ffffff 0;
+-#X text 26 604 COMB TUNING in Hz (30 to 680) - drag or type. This is the character of the cymbal.;
++#X text 26 604 COMB TUNING in Hz (30 to 680). Tick a box to lock a comb.;
+ #X text 30 635 bank 1 (shift x0.31);
+ #X floatatom 230 635 7 30 680 0 - f0-in f0;
+ #X floatatom 320 635 7 30 680 0 - f1-in f1;
+@@ -114,6 +114,34 @@
+ #X floatatom 320 699 7 30 680 0 - f9-in f9;
+ #X floatatom 410 699 7 30 680 0 - f10-in f10;
+ #X floatatom 500 699 7 30 680 0 - f11-in f11;
++#X obj 285 635 tgl 15 0 lock0 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 375 635 tgl 15 0 lock1 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 465 635 tgl 15 0 lock2 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 555 635 tgl 15 0 lock3 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 285 667 tgl 15 0 lock4 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 375 667 tgl 15 0 lock5 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 465 667 tgl 15 0 lock6 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 555 667 tgl 15 0 lock7 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 285 699 tgl 15 0 lock8 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 375 699 tgl 15 0 lock9 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 465 699 tgl 15 0 lock10 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X obj 555 699 tgl 15 0 lock11 empty empty 17 7 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X text 600 604 TUNING GENERATOR (same wash\, new tuning);
++#X text 600 630 low;
++#X obj 650 630 hsl 100 15 30 400 0 0 genlo genlo-in empty -2 -8 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X floatatom 760 630 5 0 0 0 - genlo -;
++#X text 600 656 high;
++#X obj 650 656 hsl 100 15 100 680 0 0 genhi genhi-in empty -2 -8 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X floatatom 760 656 5 0 0 0 - genhi -;
++#X text 600 682 jitter;
++#X obj 650 682 hsl 100 15 0 1 0 0 genjit genjit-in empty -2 -8 0 10 #454545 #e6e6e6 #ffffff 0 1;
++#X floatatom 760 682 5 0 0 0 - genjit -;
++#X text 600 708 seed;
++#X floatatom 650 708 7 0 65536 0 - genseed-in genseed;
++#X obj 600 732 bng 20 250 50 0 gen-go empty empty 0 -8 0 10 #454545 #e6e6e6 #ffffff;
++#X text 626 735 generate;
++#X obj 740 732 bng 20 250 50 0 gen-next empty empty 0 -8 0 10 #454545 #e6e6e6 #ffffff;
++#X text 766 735 next seed;
+ #X text 20 780 Signal path and DSP are inside this subpatch:;
+ #N canvas 40 40 1300 800 engine 0;
+ #X text 20 20 1. PRESET LOADING;
+@@ -1041,6 +1069,111 @@
+ #X obj 20 1100 r wash;
+ #X obj 20 1128 expr if($f1 > 0.005\, 1 - 0.2*pow(0.02\, $f1)\, 0);
+ #X obj 20 1156 s fbg;
++#X text 20 1250 8. TUNING GENERATOR: even spacing from low to high plus jitter. The seed picks the jitter (same seed gives the same tuning). Locked combs keep their frequency. Writes only f0 to f11.;
++#X obj 20 1290 r genlo;
++#X obj 20 1318 f;
++#X obj 120 1290 r genhi;
++#X obj 120 1318 f;
++#X obj 220 1290 r genjit;
++#X obj 220 1318 f;
++#X obj 320 1290 r genseed;
++#X obj 320 1318 f;
++#X obj 420 1290 r genseed;
++#X obj 420 1318 f;
++#X obj 20 1360 r gen-go;
++#X obj 20 1388 t b b;
++#X obj 320 1388 expr fmod(abs($f1)\, 65537);
++#X obj 320 1416 expr fmod($f1*75+74\, 65537);
++#X obj 320 1444 expr fmod($f1*75+74\, 65537);
++#X obj 320 1472 expr fmod($f1*75+74\, 65537);
++#X obj 320 1500 expr fmod($f1*75+74\, 65537);
++#X obj 320 1528 expr fmod($f1*75+74\, 65537);
++#X obj 320 1556 expr fmod($f1*75+74\, 65537);
++#X obj 320 1584 expr fmod($f1*75+74\, 65537);
++#X obj 320 1612 expr fmod($f1*75+74\, 65537);
++#X obj 320 1640 expr fmod($f1*75+74\, 65537);
++#X obj 320 1668 expr fmod($f1*75+74\, 65537);
++#X obj 320 1696 expr fmod($f1*75+74\, 65537);
++#X obj 320 1724 expr fmod($f1*75+74\, 65537);
++#X obj 320 1752 expr fmod($f1*75+74\, 65537);
++#X obj 320 1780 expr fmod($f1*75+74\, 65537);
++#X obj 320 1808 expr fmod($f1*75+74\, 65537);
++#X obj 320 1836 expr fmod($f1*75+74\, 65537);
++#X obj 500 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(0 + $f4*($f1/65537-0.5))));
++#X obj 500 1910 spigot 1;
++#X obj 500 1950 s f0-in;
++#X obj 550 1840 r lock0;
++#X obj 550 1868 == 0;
++#X obj 610 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(1 + $f4*($f1/65537-0.5))));
++#X obj 610 1910 spigot 1;
++#X obj 610 1950 s f1-in;
++#X obj 660 1840 r lock1;
++#X obj 660 1868 == 0;
++#X obj 720 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(2 + $f4*($f1/65537-0.5))));
++#X obj 720 1910 spigot 1;
++#X obj 720 1950 s f2-in;
++#X obj 770 1840 r lock2;
++#X obj 770 1868 == 0;
++#X obj 830 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(3 + $f4*($f1/65537-0.5))));
++#X obj 830 1910 spigot 1;
++#X obj 830 1950 s f3-in;
++#X obj 880 1840 r lock3;
++#X obj 880 1868 == 0;
++#X obj 940 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(4 + $f4*($f1/65537-0.5))));
++#X obj 940 1910 spigot 1;
++#X obj 940 1950 s f4-in;
++#X obj 990 1840 r lock4;
++#X obj 990 1868 == 0;
++#X obj 1050 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(5 + $f4*($f1/65537-0.5))));
++#X obj 1050 1910 spigot 1;
++#X obj 1050 1950 s f5-in;
++#X obj 1100 1840 r lock5;
++#X obj 1100 1868 == 0;
++#X obj 1160 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(6 + $f4*($f1/65537-0.5))));
++#X obj 1160 1910 spigot 1;
++#X obj 1160 1950 s f6-in;
++#X obj 1210 1840 r lock6;
++#X obj 1210 1868 == 0;
++#X obj 1270 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(7 + $f4*($f1/65537-0.5))));
++#X obj 1270 1910 spigot 1;
++#X obj 1270 1950 s f7-in;
++#X obj 1320 1840 r lock7;
++#X obj 1320 1868 == 0;
++#X obj 1380 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(8 + $f4*($f1/65537-0.5))));
++#X obj 1380 1910 spigot 1;
++#X obj 1380 1950 s f8-in;
++#X obj 1430 1840 r lock8;
++#X obj 1430 1868 == 0;
++#X obj 1490 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(9 + $f4*($f1/65537-0.5))));
++#X obj 1490 1910 spigot 1;
++#X obj 1490 1950 s f9-in;
++#X obj 1540 1840 r lock9;
++#X obj 1540 1868 == 0;
++#X obj 1600 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(10 + $f4*($f1/65537-0.5))));
++#X obj 1600 1910 spigot 1;
++#X obj 1600 1950 s f10-in;
++#X obj 1650 1840 r lock10;
++#X obj 1650 1868 == 0;
++#X obj 1710 1870 expr max(30\, min(680\, $f2 + (max($f3\, $f2)-$f2)/11*(11 + $f4*($f1/65537-0.5))));
++#X obj 1710 1910 spigot 1;
++#X obj 1710 1950 s f11-in;
++#X obj 1760 1840 r lock11;
++#X obj 1760 1868 == 0;
++#X obj 20 1500 r gen-next;
++#X obj 20 1528 t b b;
++#X obj 120 1556 expr fmod($f1+1\, 65537);
++#X obj 120 1584 s genseed-in;
++#X obj 20 1584 s gen-go;
++#X obj 20 1650 loadbang;
++#X obj 20 1678 t b b b b;
++#X msg 20 1706 100;
++#X obj 20 1734 s genlo-in;
++#X msg 120 1706 660;
++#X obj 120 1734 s genhi-in;
++#X msg 220 1706 0.5;
++#X obj 220 1734 s genjit-in;
++#X msg 320 1706 0;
++#X obj 320 1734 s genseed-in;
+ #X connect 1 0 2 0;
+ #X connect 4 0 3 0;
+ #X connect 3 1 1 1;
+@@ -2101,4 +2234,141 @@
+ #X connect 15 28 919 0;
+ #X connect 921 0 922 0;
+ #X connect 922 0 923 0;
++#X connect 925 0 926 1;
++#X connect 927 0 928 1;
++#X connect 929 0 930 1;
++#X connect 931 0 932 1;
++#X connect 933 0 934 1;
++#X connect 935 0 936 0;
++#X connect 936 1 926 0;
++#X connect 936 1 928 0;
++#X connect 936 1 930 0;
++#X connect 936 0 932 0;
++#X connect 932 0 937 0;
++#X connect 937 0 938 0;
++#X connect 938 0 939 0;
++#X connect 939 0 940 0;
++#X connect 940 0 941 0;
++#X connect 941 0 942 0;
++#X connect 942 0 943 0;
++#X connect 943 0 944 0;
++#X connect 944 0 945 0;
++#X connect 945 0 946 0;
++#X connect 946 0 947 0;
++#X connect 947 0 948 0;
++#X connect 948 0 949 0;
++#X connect 949 0 950 0;
++#X connect 950 0 951 0;
++#X connect 951 0 952 0;
++#X connect 952 0 953 0;
++#X connect 942 0 954 0;
++#X connect 926 0 954 1;
++#X connect 928 0 954 2;
++#X connect 930 0 954 3;
++#X connect 954 0 955 0;
++#X connect 955 0 956 0;
++#X connect 957 0 958 0;
++#X connect 958 0 955 1;
++#X connect 943 0 959 0;
++#X connect 926 0 959 1;
++#X connect 928 0 959 2;
++#X connect 930 0 959 3;
++#X connect 959 0 960 0;
++#X connect 960 0 961 0;
++#X connect 962 0 963 0;
++#X connect 963 0 960 1;
++#X connect 944 0 964 0;
++#X connect 926 0 964 1;
++#X connect 928 0 964 2;
++#X connect 930 0 964 3;
++#X connect 964 0 965 0;
++#X connect 965 0 966 0;
++#X connect 967 0 968 0;
++#X connect 968 0 965 1;
++#X connect 945 0 969 0;
++#X connect 926 0 969 1;
++#X connect 928 0 969 2;
++#X connect 930 0 969 3;
++#X connect 969 0 970 0;
++#X connect 970 0 971 0;
++#X connect 972 0 973 0;
++#X connect 973 0 970 1;
++#X connect 946 0 974 0;
++#X connect 926 0 974 1;
++#X connect 928 0 974 2;
++#X connect 930 0 974 3;
++#X connect 974 0 975 0;
++#X connect 975 0 976 0;
++#X connect 977 0 978 0;
++#X connect 978 0 975 1;
++#X connect 947 0 979 0;
++#X connect 926 0 979 1;
++#X connect 928 0 979 2;
++#X connect 930 0 979 3;
++#X connect 979 0 980 0;
++#X connect 980 0 981 0;
++#X connect 982 0 983 0;
++#X connect 983 0 980 1;
++#X connect 948 0 984 0;
++#X connect 926 0 984 1;
++#X connect 928 0 984 2;
++#X connect 930 0 984 3;
++#X connect 984 0 985 0;
++#X connect 985 0 986 0;
++#X connect 987 0 988 0;
++#X connect 988 0 985 1;
++#X connect 949 0 989 0;
++#X connect 926 0 989 1;
++#X connect 928 0 989 2;
++#X connect 930 0 989 3;
++#X connect 989 0 990 0;
++#X connect 990 0 991 0;
++#X connect 992 0 993 0;
++#X connect 993 0 990 1;
++#X connect 950 0 994 0;
++#X connect 926 0 994 1;
++#X connect 928 0 994 2;
++#X connect 930 0 994 3;
++#X connect 994 0 995 0;
++#X connect 995 0 996 0;
++#X connect 997 0 998 0;
++#X connect 998 0 995 1;
++#X connect 951 0 999 0;
++#X connect 926 0 999 1;
++#X connect 928 0 999 2;
++#X connect 930 0 999 3;
++#X connect 999 0 1000 0;
++#X connect 1000 0 1001 0;
++#X connect 1002 0 1003 0;
++#X connect 1003 0 1000 1;
++#X connect 952 0 1004 0;
++#X connect 926 0 1004 1;
++#X connect 928 0 1004 2;
++#X connect 930 0 1004 3;
++#X connect 1004 0 1005 0;
++#X connect 1005 0 1006 0;
++#X connect 1007 0 1008 0;
++#X connect 1008 0 1005 1;
++#X connect 953 0 1009 0;
++#X connect 926 0 1009 1;
++#X connect 928 0 1009 2;
++#X connect 930 0 1009 3;
++#X connect 1009 0 1010 0;
++#X connect 1010 0 1011 0;
++#X connect 1012 0 1013 0;
++#X connect 1013 0 1010 1;
++#X connect 1014 0 1015 0;
++#X connect 1015 1 934 0;
++#X connect 934 0 1016 0;
++#X connect 1016 0 1017 0;
++#X connect 1015 0 1018 0;
++#X connect 1019 0 1020 0;
++#X connect 1020 0 1021 0;
++#X connect 1021 0 1022 0;
++#X connect 1020 1 1023 0;
++#X connect 1023 0 1024 0;
++#X connect 1020 2 1025 0;
++#X connect 1025 0 1026 0;
++#X connect 1020 3 1027 0;
++#X connect 1027 0 1028 0;
+ #X restore 330 780 pd engine;
+diff --git a/harness/checks.py b/harness/checks.py
+index ca1c0c2..b5a2a5e 100644
+--- a/harness/checks.py
++++ b/harness/checks.py
+@@ -134,6 +134,51 @@ def wash_curve(patch):
+     return out
+ 
+ 
++def tuning_generator(patch):
++    """Tuning generator: jitter 0 gives exactly even spacing; full jitter stays sorted and within half a spacing of the
++    even grid; a seed always gives the same tuning and another seed a different one; locked combs keep their value; 'next
++    seed' adds exactly 1 and matches typing that seed; it writes only f0 to f11 (wash, decay and tilt see no messages);
++    and an extreme generated tuning still renders finite and under the clipper."""
++    out = []
++    fs = [f"f{i}" for i in range(12)]
++    other = ["fbg", "decay", "tilt", "vib", "drive", "shift"]
++
++    def go(*groups, probes=()):
++        ev = [P.msg(0.05 * k, *g) for k, g in enumerate(groups)]
++        r = P.render(patch, 0.5, 48000, None, ev, probes=fs + ["genseed"] + list(probes))
++        get = lambda n: [v for k, v in r.probes if k == n]
++        return [(get(n) or [float("nan")])[-1] for n in fs], get, r
++
++    def p(jit, seed, lo=100, hi=650):
++        return (f"genlo-in {lo}", f"genhi-in {hi}", f"genjit-in {jit}", f"genseed-in {seed}")
++
++    v, _, _ = go(p(0, 3), ("gen-go bang",))
++    out.append((all(abs(a - (100 + 50 * i)) < 1e-3 for i, a in enumerate(v)), f"jitter 0: {[round(x, 1) for x in v]}"))
++    v, _, _ = go(p(1, 3), ("gen-go bang",))
++    d = 50
++    ok = v == sorted(v) and all(abs(a - (100 + d * i)) <= d / 2 + 1e-3 for i, a in enumerate(v))
++    out.append((ok, f"jitter 1: sorted and within half a spacing of even: {[round(x, 1) for x in v]}"))
++    v2, _, _ = go(p(1, 3), ("gen-go bang",)); v3, _, _ = go(p(1, 4), ("gen-go bang",))
++    out.append((v2 == v and v3 != v, f"seed 3 repeats exactly: {v2 == v}; seed 4 differs: {v3 != v}"))
++    vl, get, _ = go(p(1, 6) + ("lock5 1",), ("gen-go bang",))
++    vu, _, _ = go(p(1, 6), ("gen-go bang",))
++    kept = get("f5")[-1] == get("f5")[0]
++    out.append((kept and vl[5] != vu[5] and all(a == b for i, (a, b) in enumerate(zip(vl, vu)) if i != 5),
++                f"lock on comb 5: f5 stays {get('f5')[-1]} (unlocked run gives {vu[5]:.1f}); the other 11 are unaffected"))
++    vn, getn, _ = go(p(1, 5), ("gen-next bang",)); vd, _, _ = go(p(1, 6), ("gen-go bang",))
++    seeds = getn("genseed")
++    out.append((seeds[-1] == 6 and seeds[-2] == 5 and vn == vd, f"next seed: {seeds[-2]:.0f} -> {seeds[-1]:.0f}, same tuning as typing 6: {vn == vd}"))
++    _, ga, _ = go(p(1, 5), ("gen-go bang",), probes=other); _, gb, _ = go(p(1, 5), probes=other)
++    out.append((all(ga(n) == gb(n) for n in other) and ga("genseed") == gb("genseed"),
++                "generating sends nothing to wash, decay, tilt, vibrato, drive, shift or the seed"))
++    sr = 48000
++    ev = [_setup(3), P.msg(0.0, "genlo-in 30", "genhi-in 680", "genjit-in 1", "genseed-in 11", "gen-go bang"), P.hit(0.05)]
++    r = P.render(patch, 4.0, sr, P.exciter(P.TYPE_EXCITER[3], sr), ev)
++    pk = float(max(np.abs(r.L).max(), np.abs(r.R).max()))
++    out.append((bool(np.isfinite(r.L).all() and np.isfinite(r.R).all()) and pk < 1.0, f"extreme generated tuning on the crash: finite, peak {20 * np.log10(pk):.1f} dB"))
++    return out
++
++
+ def decay_tilt(patch):
+     """Comb decay per bank: bank 1 rings for `decay`, bank 2 for decay x 2^-tilt, bank 3 for decay x 2^-2tilt (so tilt 0
+     gives three equal banks, the neutral setting). A larger tilt must also shorten the audible tail."""
+@@ -168,7 +213,7 @@ def docs_current(patch):
+     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
+ 
+ 
+-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, decay_tilt, sample_rates, stability]
++CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, sample_rates, stability]
+ 
+ 
+ def report(patch, sr=48000):

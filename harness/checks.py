@@ -134,6 +134,51 @@ def wash_curve(patch):
     return out
 
 
+def tuning_generator(patch):
+    """Tuning generator: jitter 0 gives exactly even spacing; full jitter stays sorted and within half a spacing of the
+    even grid; a seed always gives the same tuning and another seed a different one; locked combs keep their value; 'next
+    seed' adds exactly 1 and matches typing that seed; it writes only f0 to f11 (wash, decay and tilt see no messages);
+    and an extreme generated tuning still renders finite and under the clipper."""
+    out = []
+    fs = [f"f{i}" for i in range(12)]
+    other = ["fbg", "decay", "tilt", "vib", "drive", "shift"]
+
+    def go(*groups, probes=()):
+        ev = [P.msg(0.05 * k, *g) for k, g in enumerate(groups)]
+        r = P.render(patch, 0.5, 48000, None, ev, probes=fs + ["genseed"] + list(probes))
+        get = lambda n: [v for k, v in r.probes if k == n]
+        return [(get(n) or [float("nan")])[-1] for n in fs], get, r
+
+    def p(jit, seed, lo=100, hi=650):
+        return (f"genlo-in {lo}", f"genhi-in {hi}", f"genjit-in {jit}", f"genseed-in {seed}")
+
+    v, _, _ = go(p(0, 3), ("gen-go bang",))
+    out.append((all(abs(a - (100 + 50 * i)) < 1e-3 for i, a in enumerate(v)), f"jitter 0: {[round(x, 1) for x in v]}"))
+    v, _, _ = go(p(1, 3), ("gen-go bang",))
+    d = 50
+    ok = v == sorted(v) and all(abs(a - (100 + d * i)) <= d / 2 + 1e-3 for i, a in enumerate(v))
+    out.append((ok, f"jitter 1: sorted and within half a spacing of even: {[round(x, 1) for x in v]}"))
+    v2, _, _ = go(p(1, 3), ("gen-go bang",)); v3, _, _ = go(p(1, 4), ("gen-go bang",))
+    out.append((v2 == v and v3 != v, f"seed 3 repeats exactly: {v2 == v}; seed 4 differs: {v3 != v}"))
+    vl, get, _ = go(p(1, 6) + ("lock5 1",), ("gen-go bang",))
+    vu, _, _ = go(p(1, 6), ("gen-go bang",))
+    kept = get("f5")[-1] == get("f5")[0]
+    out.append((kept and vl[5] != vu[5] and all(a == b for i, (a, b) in enumerate(zip(vl, vu)) if i != 5),
+                f"lock on comb 5: f5 stays {get('f5')[-1]} (unlocked run gives {vu[5]:.1f}); the other 11 are unaffected"))
+    vn, getn, _ = go(p(1, 5), ("gen-next bang",)); vd, _, _ = go(p(1, 6), ("gen-go bang",))
+    seeds = getn("genseed")
+    out.append((seeds[-1] == 6 and seeds[-2] == 5 and vn == vd, f"next seed: {seeds[-2]:.0f} -> {seeds[-1]:.0f}, same tuning as typing 6: {vn == vd}"))
+    _, ga, _ = go(p(1, 5), ("gen-go bang",), probes=other); _, gb, _ = go(p(1, 5), probes=other)
+    out.append((all(ga(n) == gb(n) for n in other) and ga("genseed") == gb("genseed"),
+                "generating sends nothing to wash, decay, tilt, vibrato, drive, shift or the seed"))
+    sr = 48000
+    ev = [_setup(3), P.msg(0.0, "genlo-in 30", "genhi-in 680", "genjit-in 1", "genseed-in 11", "gen-go bang"), P.hit(0.05)]
+    r = P.render(patch, 4.0, sr, P.exciter(P.TYPE_EXCITER[3], sr), ev)
+    pk = float(max(np.abs(r.L).max(), np.abs(r.R).max()))
+    out.append((bool(np.isfinite(r.L).all() and np.isfinite(r.R).all()) and pk < 1.0, f"extreme generated tuning on the crash: finite, peak {20 * np.log10(pk):.1f} dB"))
+    return out
+
+
 def decay_tilt(patch):
     """Comb decay per bank: bank 1 rings for `decay`, bank 2 for decay x 2^-tilt, bank 3 for decay x 2^-2tilt (so tilt 0
     gives three equal banks, the neutral setting). A larger tilt must also shorten the audible tail."""
@@ -168,7 +213,7 @@ def docs_current(patch):
     return [(not missing and here in named, f"docs name {sorted(named)}; missing files: {missing}; patch under test {here}")]
 
 
-CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, decay_tilt, sample_rates, stability]
+CHECKS = [docs_current, mono_at_zero, mono_after_rehit, width_present, factory_levels, preset_roundtrip, wash_curve, tuning_generator, decay_tilt, sample_rates, stability]
 
 
 def report(patch, sr=48000):

@@ -16,6 +16,8 @@
 
 **Stereo.** Left and right run separate loops and comb banks. Width comes only from `spread` (0 to 0.25 ms, offset of the phase-distortion delay in opposite directions). The right loop's feedback is pulled toward the left's as `spread` approaches 0 (fully coupled at 0, independent from 0.05 ms), so 0 is true mono even after wide ringing. Comb tails from before the change fade by the comb decay time.
 
+**Tuning generator.** Beside the comb frequencies: `low`, `high` (Hz), `jitter` (0 to 1) and `seed`, a `generate` button and a `next seed` button (adds 1, then generates), plus a lock tickbox per comb. It writes only `f0` to `f11`, so the wash and every other control stay as they are. Comb i gets `low + (high - low)/11 * (i + jitter * (u - 0.5))` with `u` from 0 to 1 drawn from the seed, so jitter 0 is exactly even, full jitter keeps the combs sorted (banks keep their low, mid and high roles), and the same seed always gives the same tuning on any platform (an integer-exact generator, not Pd's `random`). Results are clamped to 30 to 680 Hz. Locked combs are skipped. Defaults at load: low 100, high 660, jitter 0.5, seed 0. Tuning is saved with the preset like any other `f` value; the generator settings and locks are not saved.
+
 **Presets.** TYPE (closed, open, ride, crash) and SLOT (0 factory, 1 to 8 user) load immediately. A text bank saved inside the patch (36 lines of 29 numbers: 32 user slots, then 4 factory rows) holds them; SAVE writes the current knobs into the selected user slot; EXPORT/IMPORT use `cymbal_presets.txt` beside the patch. Column order: `loop drive tone vib wash decay shift damp hp level body exc direct ap3 pitch f0 to f11 spread tilt` (`wash` is the slider position, not the gain).
 
 **Known limits.** Vanilla Pd cannot run a feedback delay shorter than one 64-sample block, so comb frequencies above about 690 Hz are clamped. The sliders are not mapped to DAW automation. Saved user presets inside a DAW project are untested. Tunings are set by ear. The only nonlinearity sits upstream of the combs. **Wash swells:** the loop's real round trip is tens of ms (the three allpasses add group delay), so `fbg` 0.992 rings about 25 s, and with vibrato in a near-unity loop the level undulates by several dB over seconds, independently per channel once `spread` is 0.05 ms or more (the right loop's feedback is fully independent there). Roughly smooth below `fbg` 0.95, or at 0.97 with `vib` 0.1 or less. The factory crash (`fbg` 0.992, `vib` 0.5) ships in the swelling regime. Coupling the right loop's feedback partly to the left's aligns the swells but narrows the stereo image (stereo correlation 0.16 today, 0.6 at 70 % independence, 0.83 at 50 %).
@@ -27,7 +29,7 @@
 - Options: `--patch FILE` (default: the last `CombCymbal*.pd` by name), `--sr RATE`.
 - Metric limits: T60 comes from the -5 to -25 dB span of band energy and is left blank if the tail is too long for the render; brightness is a plain spectral centroid.
 
-Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 0), `mono_after_rehit` (wide ringing, then spread 0, then a re-hit is mono to -60 dB), `width_present` (factory ride and crash stay wide), `factory_levels` (each type audible and below the clipper; the crash peaks within about 0.3 dB of it), `preset_roundtrip` (slot save/switch/reload including tilt, 36-line export of 35 numbers), `wash_curve` (slider position to loop gain, log in the loss), `decay_tilt` (bank decays equal decay x 2^-n x tilt exactly, and the tail level falls as tilt rises, on ride and crash), `sample_rates` (44.1 to 192 kHz), `stability` (extreme settings, 120 random hits, finite, clipped, and decaying afterwards), `docs_current`.
+Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 0), `mono_after_rehit` (wide ringing, then spread 0, then a re-hit is mono to -60 dB), `width_present` (factory ride and crash stay wide), `factory_levels` (each type audible and below the clipper; the crash peaks within about 0.3 dB of it), `preset_roundtrip` (slot save/switch/reload including tilt, 36-line export of 35 numbers), `tuning_generator` (even spacing at jitter 0, sorted and bounded at full jitter, seed repeatability, locks, next seed, writes only the comb frequencies, extreme tuning stays finite and under the clipper), `wash_curve` (slider position to loop gain, log in the loss), `decay_tilt` (bank decays equal decay x 2^-n x tilt exactly, and the tail level falls as tilt rises, on ride and crash), `sample_rates` (44.1 to 192 kHz), `stability` (extreme settings, 120 random hits, finite, clipped, and decaying afterwards), `docs_current`.
 
 ## Active regression risks
 - **Mono at spread 0.** Any change to the wash loop or the right-hand feedback coupling can reintroduce stereo that persists through re-excitation (guarded by `mono_after_rehit`).
@@ -38,9 +40,8 @@ Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 
 ## Roadmap (remaining work)
 
 **Phase 0: quick wins in the patch (small).** Works within the 64-sample limit.
-1. Tuning generator: button that creates a comb set from even average spacing plus jitter (plates have roughly even modal density), with per-comb lock.
-2. Coupling slider: morph the 12 combs from independent to a feedback delay network with a lossless mixing matrix and per-line damping. Needs listening tests, since mixing may blur the tuning.
-3. Optional: flush comb tails to mono at spread 0.
+1. Coupling slider: morph the 12 combs from independent to a feedback delay network with a lossless mixing matrix and per-line damping. Needs listening tests, since mixing may blur the tuning.
+2. Optional: flush comb tails to mono at spread 0.
 
 **Phase 1 remainder: reference fitting (needs reference recordings you can use).** Automatic search over comb tunings, decay, tilt, shift and loop settings to match a reference's long-term spectrum and decay, using `compare`'s metrics. The result is a starting preset to refine by ear. Also: let the harness render a compiled core as well as the patch, so the same checks cover Phase 3.
 
@@ -55,7 +56,7 @@ Checks and what each protects: `mono_at_zero` (bit-identical channels at spread 
 
 **Phase 4: extras (optional).** Serial comb mode (money-bag hat), ride bell (second loop and comb bank with crosstalk), randomise/mutate presets, more control over hit accumulation.
 
-**Order.** Phase 0 items 1 and 2, then Phase 1 remainder, then Phase 2 experiments chosen by the metrics, then Phase 3 once the model has settled, then Phase 4.
+**Order.** Phase 0 item 1, then Phase 1 remainder, then Phase 2 experiments chosen by the metrics, then Phase 3 once the model has settled, then Phase 4.
 
 ## Open decisions
 How the crash and ride wash should behave: tune `wash` and `vib` out of the swelling regime, keep slow swells as a feature (then decide how to make them correlated between channels without losing width, for example a shared wash with the right comb bank detuned), or express wash length in seconds.
